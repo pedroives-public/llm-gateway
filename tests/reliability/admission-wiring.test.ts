@@ -13,7 +13,7 @@ import { createAdmissionGate } from "../../src/reliability/admission-gate.js";
 // fakeAuthDb (instant auth) or deferredAuthDb (parks at the auth seam), a
 // handler that parks on a deferred promise, and app.inject() fired WITHOUT
 // await — await only the assertions. First describe: the POST_AUTH budget
-// (tiny injected gate; the pin builds the DEFAULT app: 12 parked, 13th ->
+// (tiny injected gate; the pin builds the DEFAULT app: 8 parked, 9th ->
 // 503). Second: the PRE_AUTH bulkhead — parked requests hold PRE slots and
 // the handoff must return them.
 
@@ -271,7 +271,7 @@ describe("admission wiring — protected scope", () => {
     }
   });
 
-  it("production default capacity is 12 — behavioral pin", async () => {
+  it("production default capacity is 8 — behavioral pin", async () => {
     const tenantId = randomUUID();
     const apiKey = `lkey_${randomBytes(32).toString("base64url")}`;
     const fakeDb = fakeAuthDb(tenantId);
@@ -296,11 +296,11 @@ describe("admission wiring — protected scope", () => {
     });
 
     try {
-      // Sequential arrivals: a concurrent burst of 12 would be refused by
-      // the PRE gate (capacity 10) by design — this pin isolates the POST
-      // budget.
+      // Sequential arrivals: each request is parked in the handler before
+      // the next one is sent, so the number of held POST slots is known at
+      // every step and the PRE gate never holds more than one request.
       const requests = [];
-      for (let i = 0; i < 12; i++) {
+      for (let i = 0; i < 8; i++) {
         const arrivedInHandler = new Promise<void>((resolve) => {
           notifyParked = resolve;
         });
@@ -313,7 +313,7 @@ describe("admission wiring — protected scope", () => {
         requests.push(request);
 
         // Fail fast with the reason: resolving instead of parking means a
-        // refusal or early completion — capacity below 12 or a lost slot.
+        // refusal or early completion — capacity below 8 or a lost slot.
         const early = await Promise.race([
           arrivedInHandler.then(() => null),
           request.then((res) => res),
@@ -321,12 +321,12 @@ describe("admission wiring — protected scope", () => {
         if (early !== null) {
           throw new Error(
             `request ${i + 1} resolved with ${early.statusCode} before ` +
-              "parking — effective capacity is below 12 or a slot was never returned",
+              "parking — effective capacity is below 8 or a slot was never returned",
           );
         }
       }
 
-      // If the 13th request enters the handler, the gate admitted past capacity:
+      // If the 9th request enters the handler, the gate admitted past capacity:
       // fail with that sentence instead of the runner's timeout.
       const extraEnteredHandler = new Promise<void>((resolve) => {
         notifyParked = resolve;
@@ -339,7 +339,7 @@ describe("admission wiring — protected scope", () => {
         }),
         extraEnteredHandler.then((): never => {
           throw new Error(
-            "request 13 entered the handler — effective capacity is above 12",
+            "request 9 entered the handler — effective capacity is above 8",
           );
         }),
       ]);
@@ -755,37 +755,59 @@ describe("admission wiring — pre-auth bulkhead", () => {
     });
 
     try {
-      const requests = [];
-      const held = [];
+      const parked = [];
       for (let i = 0; i < 10; i++) {
-        requests.push(
-          app.inject({
-            method: "GET",
-            url: "/probe",
-            headers: { authorization: bearer() },
-          }),
-        );
-        held.push(await deferred.reached(i + 1));
+        const request = app.inject({
+          method: "GET",
+          url: "/probe",
+          headers: { authorization: bearer() },
+        });
+
+        // Fail fast with the reason: an answer before the auth lookup means
+        // the PRE gate refused the request — capacity below 10 or a lost slot.
+        const first = await Promise.race([
+          deferred.reached(i + 1).then((lookup) => ({ lookup })),
+          request.then((res) => ({ res })),
+        ]);
+        if ("res" in first) {
+          throw new Error(
+            `request ${i + 1} resolved with ${first.res.statusCode} before ` +
+              "its auth lookup — effective pre-auth capacity is below 10 or a slot was never returned",
+          );
+        }
+        parked.push({ request, lookup: first.lookup });
       }
 
-      // All 10 PRE slots held at the auth seam; the 11th must be refused
-      // before lookup #11 (deferredAuthDb throws on it, failing named).
+      // All 10 PRE slots held at the auth seam. The 11th must be refused
+      // before lookup #11: deferredAuthDb throws on that lookup, and the
+      // check below turns whatever answer follows into a named failure.
       const extraReq = await app.inject({
         method: "GET",
         url: "/probe",
         headers: { authorization: bearer() },
       });
 
-      expect(extraReq.statusCode).toBe(503);
       const body = JSON.parse(extraReq.body);
-      expect(body.error.type).toBe("service_unavailable");
-      expect(body.error.code).toBe("admission_full");
-
-      for (const lookup of held) {
-        lookup.release();
+      // Any answer other than the gate's own refusal means request 11 got a
+      // PRE slot and went on to the auth lookup.
+      if (
+        extraReq.statusCode !== 503 ||
+        body.error?.code !== "admission_full"
+      ) {
+        throw new Error(
+          `request 11 was answered ${extraReq.statusCode} without the gate's ` +
+            "refusal — effective pre-auth capacity is above 10",
+        );
       }
-      const results = await Promise.all(requests);
-      for (const res of results) {
+      expect(body.error.type).toBe("service_unavailable");
+
+      // Let the parked requests finish one at a time, each answered before
+      // the next lookup is released. The POST gate may be smaller than this
+      // one, and ten requests released together would have it refuse some of
+      // them, which is not what this pin is about.
+      for (const { request, lookup } of parked) {
+        lookup.release();
+        const res = await request;
         expect(res.statusCode).toBe(200);
       }
     } finally {
