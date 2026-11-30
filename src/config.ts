@@ -39,7 +39,7 @@ export const ADMISSION_CAPACITY_PRE_AUTH = 10;
 // under 300 s, the default outbound dispatcher's headersTimeout and
 // bodyTimeout, so the gateway's own deadline fires first. Output that fits
 // after the silent phase: (280 - 133) s x ~62 tokens/s (same day) = ~9k
-// tokens. Cost: 12 post-auth slots held up to 280 s admit ~2.6 requests/min.
+// tokens. Cost: 8 post-auth slots held up to 280 s admit ~1.7 requests/min.
 // Corridor pinned by tests/reliability/total-duration-derivation-pin.test.ts.
 export const STREAM_TOTAL_DURATION_MS = 280_000;
 
