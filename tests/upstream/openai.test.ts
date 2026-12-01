@@ -341,18 +341,57 @@ describe("openai client: custody of a 3xx body", () => {
   );
 });
 
-class AbortLikeError extends Error {
-  override name = "AbortError";
-}
-
-describe("openai client: a 3xx body whose cancel rejects", () => {
+describe("openai client: a 421 without a body", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
   it.each(adapterCalls)(
-    "$call call: the rejected cancel is one log line and the 3xx outcome is kept",
+    "$call call: a 421 that carries no body is the misdirected outcome and nothing is released",
     async ({ run }) => {
+      // The response reaches the adapter through a wrapper around the global
+      // fetch, so its body is null on every runtime.
+      vi.stubGlobal("fetch", () =>
+        Promise.resolve(new Response(null, { status: 421 })),
+      );
+      const client = createOpenAIClient({
+        apiKey: "k",
+        baseURL: "http://upstream.invalid",
+      });
+
+      const settled = await run(client, freshSignal(), silentLog).then(
+        (outcome) => outcome,
+        (error: unknown) => `rejected: ${String(error)}`,
+      );
+
+      expect(
+        settled,
+        "a 421 without a body is decided at the head and has nothing to release: the adapter must not ask a missing body for a reader",
+      ).toStrictEqual({ kind: "upstream_misdirected", status: 421 });
+    },
+  );
+});
+
+class AbortLikeError extends Error {
+  override name = "AbortError";
+}
+
+const REJECTED_CANCEL_OUTCOMES = [
+  { name: "3xx", outcome: { kind: "upstream_3xx", status: 300 } },
+  { name: "421", outcome: { kind: "upstream_misdirected", status: 421 } },
+];
+const rejectedCancelCells = REJECTED_CANCEL_OUTCOMES.flatMap((row) =>
+  adapterCalls.map((adapterCall) => ({ ...row, ...adapterCall })),
+);
+
+describe("openai client: a head-decided body whose cancel rejects", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each(rejectedCancelCells)(
+    "$call call: the rejected cancel of a $name is one log line and its outcome is kept",
+    async ({ run, name, outcome }) => {
       // The runtime's fetch rejects a cancel only on a body that already
       // errored, so the response reaches the adapter through a wrapper around
       // the global fetch: a real ReadableStream whose source rejects its
@@ -363,7 +402,7 @@ describe("openai client: a 3xx body whose cancel rejects", () => {
         },
       });
       vi.stubGlobal("fetch", () =>
-        Promise.resolve(new Response(body, { status: 300 })),
+        Promise.resolve(new Response(body, { status: outcome.status })),
       );
       const lines: object[] = [];
       const log: AdapterLog = {
@@ -385,16 +424,16 @@ describe("openai client: a 3xx body whose cancel rejects", () => {
           (error: unknown) => `rejected: ${String(error)}`,
         ),
         UPSTREAM_CLOSE_DEADLINE_MS,
-        "the adapter did not decide the 3xx at the response head: no outcome before the deadline while the body was open",
+        `the adapter did not decide the ${name} at the response head: no outcome before the deadline while the body was open`,
       );
 
       expect(
         settled,
-        "a cancel that rejects is a cleanup observation: it must not replace the 3xx outcome",
-      ).toStrictEqual({ kind: "upstream_3xx", status: 300 });
+        `a cancel that rejects is a cleanup observation: it must not replace the ${name} outcome`,
+      ).toStrictEqual(outcome);
       expect(
         lines,
-        "a rejected cancel of a 3xx body writes exactly one line, from the adapter's site, carrying the error's name and never its message",
+        `a rejected cancel of a ${name} body writes exactly one line, from the adapter's site, carrying the error's name and never its message`,
       ).toStrictEqual([
         {
           event: "upstream_cancel_rejected",

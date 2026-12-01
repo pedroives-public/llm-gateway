@@ -43,17 +43,17 @@ export interface OpenAIClient {
 
 type CappedRead = { capped: true } | { capped: false; bodyText: string };
 
-// Asks the head question before any body read. A 3xx is answered from its
-// status alone, so its body is never read, only released: a 3xx whose body
-// stayed open would otherwise hold the call until the request clock expired.
-// A null body (a 304) has nothing to release.
-async function recognizeAndRelease3xx(
+// Asks the head question before any body read. A 3xx and a 421 are answered
+// from their status alone, so their body is never read, only released: a body
+// that stayed open would otherwise hold the call until the request clock
+// expired. A null body (a 304) has nothing to release.
+async function recognizeAndRelease(
   response: Response,
   log: Logger & MinLogger,
 ): Promise<ResponseHeadRecognition> {
   const recognizedHead = recognizeResponseHead(response.status);
 
-  if (recognizedHead.kind === "upstream_3xx") {
+  if (recognizedHead.kind !== "undecided") {
     if (response.body !== null) {
       const reader = response.body.getReader();
       await cancelStream(reader, log, "upstream_adapter");
@@ -92,8 +92,8 @@ export function createOpenAIClient(config: OpenAIClientConfig): OpenAIClient {
       return resolveRejection(err, signal, log);
     }
 
-    const recognizedHead = await recognizeAndRelease3xx(response, log);
-    if (recognizedHead.kind === "upstream_3xx") {
+    const recognizedHead = await recognizeAndRelease(response, log);
+    if (recognizedHead.kind !== "undecided") {
       return recognizedHead;
     }
 
@@ -109,8 +109,8 @@ export function createOpenAIClient(config: OpenAIClientConfig): OpenAIClient {
       return resolveRejection(err, signal, log);
     }
 
-    const recognizedHead = await recognizeAndRelease3xx(response, log);
-    if (recognizedHead.kind === "upstream_3xx") {
+    const recognizedHead = await recognizeAndRelease(response, log);
+    if (recognizedHead.kind !== "undecided") {
       return recognizedHead;
     }
 
