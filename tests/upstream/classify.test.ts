@@ -114,6 +114,30 @@ describe("classify", () => {
     });
   });
 
+  it("classifies an upstream 421 as upstream-fault, breaker delta 1, with exactly one cause line", () => {
+    const log = makeLog();
+
+    const result = classify(
+      { kind: "upstream_misdirected", status: 421 },
+      log,
+      "req-1",
+    );
+
+    expect(
+      result,
+      "a 421 already survived a second send on a new connection, so it counts toward the breaker",
+    ).toEqual({
+      error_class: "upstream-fault",
+      breaker_delta: 1,
+    });
+    expect(
+      log.error.mock.calls,
+      "a 421 writes exactly one cause line, and with no transport cause both fields are null",
+    ).toStrictEqual([
+      [{ req_id: "req-1", cause_code: null, cause_name: null }],
+    ]);
+  });
+
   it("classifies an upstream 5xx as retryable, terminal-class upstream-retry-exhausted, breaker delta 1", () => {
     const expected = {
       error_class: "upstream-retry-exhausted",

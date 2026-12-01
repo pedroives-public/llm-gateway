@@ -111,6 +111,7 @@ describe("breaker probe — outcome table", () => {
     { scene: "408", response: json(408), outcome: "FAILURE", alerts: [], because: "a 4xx that says not now proves nothing about recovery" },
     { scene: "409", response: json(409), outcome: "FAILURE", alerts: [], because: "a 4xx that says not now proves nothing about recovery" },
     { scene: "418, a status nobody named", response: json(418), outcome: "FAILURE", alerts: [], because: "a status not named proves nothing about recovery" },
+    { scene: "421", response: json(421), outcome: "FAILURE", alerts: [], because: "an upstream that refuses the address proves no recovery, and the probe raises no alert for it" },
     { scene: "300, a 3xx fetch does not follow", response: json(300), outcome: "FAILURE", alerts: ["upstream_redirect_blocked"], because: "an endpoint that answers 3xx is a deployment fault the operator must fix" },
     { scene: "SSE 200 without [DONE]", response: sse("data: {}\n\n"), outcome: "FAILURE", alerts: [], because: "a stream that ends without [DONE] proves no recovery" },
     { scene: "200 that is not SSE", response: json(200, "{}"), outcome: "FAILURE", alerts: [], because: "a 2xx without [DONE] proves no recovery" },
@@ -320,6 +321,105 @@ describe("breaker probe — outcome table", () => {
       },
     ]);
   });
+});
+
+// Real-time bound for the probe's result after the cooldown. The upstream is
+// local and answers at once.
+const PROBE_RESULT_DEADLINE_MS = 2_000;
+
+describe("breaker probe — what its result does to the real breaker", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    // The cooldown moves on demand, and the probe's sockets stay real.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    {
+      scene: "a 421",
+      response: json(421),
+      recognized: "upstream_misdirected",
+      transitions: ["CLOSED to OPEN", "OPEN to HALF_OPEN", "HALF_OPEN to OPEN"],
+      state: "OPEN",
+      because: "a 421 proves no recovery: the breaker returns to OPEN",
+    },
+    // Control: the same scene closes the breaker when the probe succeeds, so
+    // the OPEN above is the 421's result and not a breaker that never moves.
+    {
+      scene: "[DONE] (control)",
+      response: sse("data: [DONE]\n\n"),
+      recognized: "accepted_stream",
+      transitions: ["CLOSED to OPEN", "OPEN to HALF_OPEN", "HALF_OPEN to CLOSED"],
+      state: "CLOSED",
+      because: "control: a probe that meets [DONE] closes the breaker",
+    },
+  ])(
+    "$scene leaves the breaker $state and raises no alert",
+    async ({ response, recognized, transitions, state, because }) => {
+      const { createCircuitBreaker } = await import(
+        "../../src/reliability/circuit-breaker.js"
+      );
+      const { createProbeRunner } = await import(
+        "../../src/reliability/breaker-probe.js"
+      );
+      const captured = capturingLog();
+      const kinds: string[] = [];
+
+      await withUpstream(response, async ({ streaming }) => {
+        const breaker = createCircuitBreaker(
+          captured.log,
+          createProbeRunner({
+            streaming: async (...args) => {
+              const result = await streaming(...args);
+              kinds.push(result.kind);
+              return result;
+            },
+            model: "probe-model",
+            log: captured.log,
+          }),
+        );
+
+        try {
+          for (let i = 0; i < 5; i++) breaker.recordResult("FAILURE");
+          await vi.advanceTimersByTimeAsync(OPEN_MS);
+
+          const startedAt = performance.now();
+          while (
+            !captured.lines.some((line) => line.event === "breaker_probe_result")
+          ) {
+            if (performance.now() - startedAt > PROBE_RESULT_DEADLINE_MS) {
+              throw new Error("the probe never recorded its result");
+            }
+            await new Promise<void>((resolve) => {
+              realSetImmediate(resolve);
+            });
+          }
+
+          expect(
+            kinds,
+            "the scene needs the adapter to recognize this response",
+          ).toEqual([recognized]);
+          expect(
+            captured.lines
+              .filter((line) => line.event === "cb_state_change")
+              .map((line) => `${String(line.from)} to ${String(line.to)}`),
+            because,
+          ).toEqual(transitions);
+          expect(breaker.getState(), because).toBe(state);
+          expect(
+            captured.alerts(),
+            "neither result in this scene raises an alert",
+          ).toEqual([]);
+        } finally {
+          breaker.close();
+        }
+      });
+    },
+  );
 });
 
 describe("breaker probe — nothing from the upstream reaches the logs", () => {

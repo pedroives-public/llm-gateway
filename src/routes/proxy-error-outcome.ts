@@ -146,6 +146,10 @@ function statusForErrorOutcome(
     // an upstream that started redirecting): 502, never a passthrough.
     case "upstream_3xx":
       return 502;
+    // The failure is between the gateway and the upstream, not in the
+    // consumer's request: 502, and the gateway never answers 421 itself.
+    case "upstream_misdirected":
+      return 502;
     case "network_failed":
       return errorClass === "gateway-fault" ? 504 : 502;
     case "aborted":
@@ -209,6 +213,8 @@ export function terminalForErrorOutcome(
       }
     case "upstream_3xx":
       return "REDIRECT_BLOCKED";
+    case "upstream_misdirected":
+      return "UPSTREAM_MISDIRECTED";
     case "aborted":
       switch (outcome.abort_kind) {
         case "response_size_cap":
@@ -283,6 +289,15 @@ export function bodyForErrorOutcome(
           message: "upstream redirect blocked",
           type: "server_error",
           code: "upstream_redirect_blocked",
+        },
+      };
+
+    case "upstream_misdirected":
+      return {
+        error: {
+          message: "upstream misdirected request",
+          type: "server_error",
+          code: "upstream_misdirected",
         },
       };
 

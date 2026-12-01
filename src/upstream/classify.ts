@@ -27,6 +27,7 @@ function logUpstreamCause(
     // A blocked redirect is upstream-sourced (a 3xx answer) with no transport
     // cause to record; it keeps the one-cause-line-per-upstream-failure join.
     case "upstream_3xx":
+    case "upstream_misdirected":
     case "upstream_error":
     case "undecodable":
       log.error({ req_id: reqId, cause_code: null, cause_name: null });
@@ -108,6 +109,14 @@ export function classify(
     case "upstream_3xx":
       return {
         error_class: "upstream-redirect-blocked",
+        breaker_delta: 1,
+      };
+    // The upstream refused the request's target twice, because the runtime had
+    // already sent it again on a new connection. The next requests go to the
+    // same endpoint, so it counts toward the breaker, which spares them.
+    case "upstream_misdirected":
+      return {
+        error_class: "upstream-fault",
         breaker_delta: 1,
       };
     case "network_failed":

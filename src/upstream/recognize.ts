@@ -37,7 +37,7 @@ export type RejectionRecognition =
   | UnrecognizedRejection;
 export type ResponseRecognition = Extract<
   Outcome,
-  { kind: "ok" | "upstream_error" | "undecodable" | "upstream_3xx" }
+  { kind: "ok" | "upstream_error" | "undecodable" | "upstream_3xx" | "upstream_misdirected" }
 >;
 export type ResponseHeadRecognition =
   | Extract<Outcome, { kind: "upstream_3xx" }>
@@ -110,6 +110,10 @@ export function recognizeResponse(raw: ResponseFacts): ResponseRecognition {
 
   if (recognizedHead.kind === "upstream_3xx") {
     return recognizedHead;
+  }
+
+  if (raw.status === 421) {
+    return { kind: "upstream_misdirected", status: raw.status };
   }
 
   if (raw.parsed) {

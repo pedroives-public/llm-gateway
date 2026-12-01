@@ -31,6 +31,11 @@ function decideProbeOutcome(response: ErrorOutcome): ProbeDecision {
         alert: "upstream_redirect_blocked",
       };
 
+    case "upstream_misdirected":
+      return {
+        outcome: "FAILURE",
+      };
+
     case "upstream_error":
       if (response.status === 401) {
         return { outcome: "FAILURE", alert: "upstream_auth_failure" };

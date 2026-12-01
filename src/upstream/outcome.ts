@@ -14,6 +14,10 @@ export type Outcome =
       status: number;
     }
   | {
+      kind: "upstream_misdirected";
+      status: number;
+    }
+  | {
       kind: "network_failed";
       pre_send_proven: boolean;
       cause_code?: string;
