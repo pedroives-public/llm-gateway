@@ -41,7 +41,8 @@ export type ResponseRecognition = Extract<
 >;
 export type ResponseHeadRecognition =
   | Extract<Outcome, { kind: "upstream_3xx" }>
-  | { kind: "not_3xx" };
+  | Extract<Outcome, { kind: "upstream_misdirected" }>
+  | { kind: "undecided" };
 
 const PRE_SEND_PROVEN_CODES: readonly string[] = [
   "ENOTFOUND",
@@ -68,8 +69,12 @@ function is3xxStatus(status: number): boolean {
 }
 
 export function recognizeResponseHead(status: number): ResponseHeadRecognition {
+  if (status === 421) {
+    return { kind: "upstream_misdirected", status };
+  }
+
   if (!is3xxStatus(status)) {
-    return { kind: "not_3xx" };
+    return { kind: "undecided" };
   }
 
   return { kind: "upstream_3xx", status };
@@ -108,12 +113,8 @@ export function recognizeRejection(raw: RejectionFacts): RejectionRecognition {
 export function recognizeResponse(raw: ResponseFacts): ResponseRecognition {
   const recognizedHead = recognizeResponseHead(raw.status);
 
-  if (recognizedHead.kind === "upstream_3xx") {
+  if (recognizedHead.kind !== "undecided") {
     return recognizedHead;
-  }
-
-  if (raw.status === 421) {
-    return { kind: "upstream_misdirected", status: raw.status };
   }
 
   if (raw.parsed) {
