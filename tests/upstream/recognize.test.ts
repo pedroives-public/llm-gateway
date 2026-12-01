@@ -76,6 +76,27 @@ describe("recognize", () => {
     ).toEqual({ kind: "upstream_error", status: 400, body_raw: '{"error":"bad request"}' });
   });
 
+  it("keeps 420 and 422 an upstream_error: only 421 is the misdirected outcome", () => {
+    const body_raw = '{"error":"bad request"}';
+
+    expect(
+      recognize({ resolved: true, parsed: false, status: 420, body_raw }),
+      "420 is the status before 421: an upstream_error, never the misdirected outcome",
+    ).toEqual({ kind: "upstream_error", status: 420, body_raw: '{"error":"bad request"}' });
+
+    expect(
+      recognize({ resolved: true, parsed: false, status: 422, body_raw }),
+      "422 is the status after 421: an upstream_error, never the misdirected outcome",
+    ).toEqual({ kind: "upstream_error", status: 422, body_raw: '{"error":"bad request"}' });
+
+    // Control: the same input on 421 is recognized, so the two rows above read
+    // the rule and not a recognition that never happens.
+    expect(
+      recognize({ resolved: true, parsed: false, status: 421, body_raw }),
+      "control: 421 is the misdirected outcome, with its status and no body",
+    ).toEqual({ kind: "upstream_misdirected", status: 421 });
+  });
+
   it("keeps 199 out of the 2xx range and 299 inside it: the 2xx range ends at its own edges", () => {
     expect(
       recognize({ resolved: true, parsed: false, status: 199, body_raw: "not json" }),
@@ -203,7 +224,17 @@ describe("recognize", () => {
       | UnrecognizedRejection
     >();
     expectTypeOf<ReturnType<typeof recognizeResponse>>().toEqualTypeOf<
-      Extract<Outcome, { kind: "ok" | "upstream_error" | "undecodable" | "upstream_3xx" }>
+      Extract<
+        Outcome,
+        {
+          kind:
+            | "ok"
+            | "upstream_error"
+            | "undecodable"
+            | "upstream_3xx"
+            | "upstream_misdirected";
+        }
+      >
     >();
   });
 

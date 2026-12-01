@@ -90,6 +90,7 @@ export type ReqCompleteTerminal =
   | "UPSTREAM_QUOTA"
   | "UPSTREAM_429"
   | "UPSTREAM_OTHER_4XX"
+  | "UPSTREAM_MISDIRECTED"
   | "REDIRECT_BLOCKED"
   | "RESPONSE_TOO_LARGE"
   | "200_NON_SSE"

@@ -26,6 +26,7 @@ export function isAcceptedStream(
     case "undecodable":
     case "network_failed":
     case "upstream_3xx":
+    case "upstream_misdirected":
     case "ok":
     case "aborted":
       return false;

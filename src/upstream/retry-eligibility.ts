@@ -22,6 +22,10 @@ export function isRetryEligible(outcome: ErrorOutcome): boolean {
     // answers 3xx again until the deployment endpoint config changes.
     case "upstream_3xx":
       return false;
+    // The runtime already sent the request a second time inside the same
+    // fetch call, so the gateway adds no attempt of its own.
+    case "upstream_misdirected":
+      return false;
     case "aborted":
       return false;
     default:
