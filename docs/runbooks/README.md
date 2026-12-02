@@ -216,8 +216,11 @@ The configured upstream endpoint (`OPENAI_BASE_URL`) answered a status
 from 300 to 399. The gateway never follows a redirect (fail-closed egress):
 following one would replay the request — tenant prompt body and the
 deployment credential included — against a host nobody vetted. It never
-relays a 3xx to the tenant either: every status in the range ends as this
-alert and the sanitized `502`.
+relays a 3xx to the tenant either: every 3xx response the gateway receives,
+whatever its status, ends as the sanitized `502` and raises this alert once
+per process. A response whose headers the runtime refuses never becomes a
+response for the gateway, so it has no status to recognize and does not raise
+this alert.
 
 Which status it was is in the tenant's `req_complete` line, in
 `upstream_status`, a number written only with `terminal:
