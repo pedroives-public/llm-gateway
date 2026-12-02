@@ -9,7 +9,11 @@ import type {
 } from "../../src/reliability/circuit-breaker.js";
 import type { ErrorOutcome } from "../../src/upstream/outcome.js";
 import { bearer, fakeAuthDb } from "../helpers/fake-auth-db.js";
-import { makeLogCapture, type LogCapture } from "../log-capture.js";
+import {
+  makeLogCapture,
+  type CapturedLog,
+  type LogCapture,
+} from "../log-capture.js";
 
 // An upstream 421 says the server that was reached will not answer for the
 // request's target on that connection. The runtime has already re-sent the
@@ -25,6 +29,32 @@ const SANITIZED_MISDIRECTED_BODY = {
     code: "upstream_misdirected",
   },
 };
+
+// Fields the logger adds to every line. They are not part of an event.
+const LOGGER_FIELDS = ["hostname", "level", "pid", "reqId", "time"];
+
+// A 421 names itself through its terminal, so its req_complete carries the
+// fields of every other terminal and nothing more. upstream_status belongs to
+// a blocked 3xx alone.
+const MISDIRECTED_REQ_COMPLETE_FIELDS = [
+  "attempts",
+  "duration_ms",
+  "error_class",
+  "event",
+  "gateway_overhead_ms",
+  "req_id",
+  "retry_disposition",
+  "status",
+  "stream",
+  "terminal",
+  "upstream_duration_ms",
+];
+
+function eventFields(line: CapturedLog | undefined): string[] {
+  return Object.keys(line ?? {})
+    .filter((key) => !LOGGER_FIELDS.includes(key))
+    .sort();
+}
 
 // Both calls end in the same decision: a streaming request whose upstream
 // answers 421 at the head is not an accepted stream.
@@ -167,6 +197,10 @@ describe("upstream 421: sanitized terminal, breaker failure", () => {
         complete[0]?.terminal,
         "a 421 ends as its own terminal, not as another 4xx",
       ).toBe("UPSTREAM_MISDIRECTED");
+      expect(
+        eventFields(complete[0]),
+        "upstream_status belongs to a blocked 3xx alone: a 421's req_complete carries exactly the fields of every other terminal",
+      ).toStrictEqual(MISDIRECTED_REQ_COMPLETE_FIELDS);
     },
   );
 });
