@@ -30,6 +30,7 @@ Scheduled operations (not alert-driven) have their own files:
 Request endings that raise no alert have their own files too:
 
 - [`TOTAL_TIMEOUT`: a streaming request outlived its deadline](streaming-total-timeout.md) — reachable only where the streaming flag is on.
+- [`UPSTREAM_MISDIRECTED`: the upstream answered 421](upstream-misdirected.md) — one attempt of the gateway can be two requests at the upstream.
 
 Recovery-probe lines that raise no alert:
 
