@@ -7,6 +7,7 @@ import {
   abortListeners,
   collectThroughWindow,
   newCanary,
+  settlesWithin,
   sleep,
   waitFor,
 } from "../helpers/garbage-collection.js";
@@ -26,6 +27,13 @@ const reqBody = {
   messages: [{ role: "user", content: "hi" }],
   stream: true,
 };
+
+// Real-time bound for the local upstream's head and for its first comment to
+// arrive. The route's collection cells use the same bound.
+const UPSTREAM_ANSWER_DEADLINE_MS = 2_000;
+// The runner's limit for one cell. It is longer than all the bounds below
+// together, so a missed bound fails with its own sentence.
+const CELL_TIMEOUT_MS = 20_000;
 
 // Real-time bound for the abort to end the pending read and close the
 // connection. Under redirect "manual" the read rejected at most 28 ms after
@@ -112,10 +120,10 @@ describe("openai streaming client — an abort after a garbage collection", () =
       let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
 
       try {
-        const accepted = await client.streaming(
-          reqBody,
-          caller.signal,
-          silentLog,
+        const accepted = await settlesWithin(
+          client.streaming(reqBody, caller.signal, silentLog),
+          UPSTREAM_ANSWER_DEADLINE_MS,
+          "the scene needs the adapter to return once the upstream's head arrives",
         );
         if (!isAcceptedStream(accepted)) {
           throw new Error(
@@ -124,7 +132,11 @@ describe("openai streaming client — an abort after a garbage collection", () =
         }
         reader = accepted.reader;
         // The comment the upstream already sent; the next read stays pending.
-        await reader.read();
+        await settlesWithin(
+          reader.read(),
+          UPSTREAM_ANSWER_DEADLINE_MS,
+          "the scene needs the upstream's first comment to reach the reader",
+        );
         let settled: { value: unknown } | undefined;
         void reader.read().then(
           () => {
@@ -185,5 +197,6 @@ describe("openai streaming client — an abort after a garbage collection", () =
         await upstream.close();
       }
     },
+    CELL_TIMEOUT_MS,
   );
 });

@@ -6,6 +6,7 @@ import type {
   RequestOutcome,
 } from "../../src/reliability/circuit-breaker.js";
 import { createOpenAIClient } from "../../src/upstream/openai.js";
+import { trackBodyReads } from "../helpers/body-reads.js";
 import { listenEphemeral } from "../helpers/ephemeral-server.js";
 import { bearer } from "../helpers/fake-auth-db.js";
 import {
@@ -32,11 +33,19 @@ import { makeLogCapture, type CapturedLog } from "../log-capture.js";
 const BUFFERED_WALL_CLOCK_MS = 30_000;
 
 const HEAD_DEADLINE_MS = 2_000;
-// Lets the gateway reach the body read after the upstream's head arrives.
-const READ_STARTED_SETTLE_MS = 150;
+// Real-time bound for the gateway to consume what the upstream sent and park
+// on the next read. It is the same bound as the head's, because the body's
+// first bytes are sent right after the head.
+const READ_PARKED_DEADLINE_MS = HEAD_DEADLINE_MS;
+const READ_PARKED_RULE =
+  "the scene needs the gateway parked on a body read before the collection";
 const REQUEST_END_DEADLINE_MS = 2_000;
 const SOCKET_CLOSE_DEADLINE_MS = 2_000;
 const EVENT_DEADLINE_MS = 2_000;
+// Real-time bound for a cell's cleanup. It is longer than the request bound
+// inside it, and with the cell's other bounds it stays under the cell's limit
+// of 20 s.
+const CLEANUP_DEADLINE_MS = 4_000;
 // How long the control arm watches a request the abort did not reach. Under
 // redirect "manual" a request ended at most 18 ms after its clock, and the
 // upstream connection closed at most 22 ms after the client left (3 runs of
@@ -168,6 +177,24 @@ function gatewayErrorCode(payload: string): unknown {
   return undefined;
 }
 
+// Ends a cell. A cell that already failed keeps its own sentence: its cleanup
+// still runs, but it is bounded and its failure is not reported in its place.
+async function endCell(
+  cellPassed: boolean,
+  cleanup: () => Promise<void>,
+): Promise<void> {
+  const ended = settlesWithin(
+    cleanup(),
+    CLEANUP_DEADLINE_MS,
+    "the cell's cleanup did not end",
+  );
+  if (cellPassed) {
+    await ended;
+    return;
+  }
+  await ended.catch(() => {});
+}
+
 // The same scene under two redirect options. "manual" is what the adapter
 // writes; "error" is forced by the wrapper around the global fetch and is the
 // control arm: it reproduces the abort the runtime loses after a collection.
@@ -247,6 +274,7 @@ const clockCells = clockScenes.flatMap((scene) =>
 describe("tenant request — the route's clock after a garbage collection", () => {
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
@@ -265,6 +293,7 @@ describe("tenant request — the route's clock after a garbage collection", () =
     }) => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
       const scene = await buildScene(behavior, forceRedirect);
+      const bodyReads = trackBodyReads();
       const canary = newCanary();
       let ended = false;
       const pending = Promise.resolve(
@@ -281,13 +310,18 @@ describe("tenant request — the route's clock after a garbage collection", () =
         ended = true;
       });
 
+      let cellPassed = false;
       try {
         await waitFor(
           () => scene.upstream.headsSent() === 1,
           HEAD_DEADLINE_MS,
           "the upstream never sent its head",
         );
-        await sleep(READ_STARTED_SETTLE_MS);
+        await waitFor(
+          bodyReads.parkedAfterFirstChunk,
+          READ_PARKED_DEADLINE_MS,
+          READ_PARKED_RULE,
+        );
         const listenersBeforeCollection = scene.abortListeners();
 
         await collectThroughWindow(canary);
@@ -346,17 +380,20 @@ describe("tenant request — the route's clock after a garbage collection", () =
             "control arm: the upstream connection stays open through the window",
           ).toBe(0);
         }
+        cellPassed = true;
       } finally {
         vi.useRealTimers();
-        // Closing the upstream ends a read the abort did not reach, so the
-        // request finishes and the app can close.
-        await scene.upstream.close();
-        await settlesWithin(
-          pending.catch(() => undefined),
-          REQUEST_END_DEADLINE_MS,
-          "the request did not end after its upstream closed",
-        );
-        await scene.app.close();
+        await endCell(cellPassed, async () => {
+          // Closing the upstream ends a read the abort did not reach, so the
+          // request finishes and the app can close.
+          await scene.upstream.close();
+          await settlesWithin(
+            pending.catch(() => undefined),
+            REQUEST_END_DEADLINE_MS,
+            "the request did not end after its upstream closed",
+          );
+          await scene.app.close();
+        });
       }
     },
     20_000,
@@ -402,6 +439,7 @@ const clientGoneCells = clientGoneScenes.flatMap((scene) =>
 
 describe("tenant stream — the client leaves after a garbage collection", () => {
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
@@ -416,12 +454,14 @@ describe("tenant stream — the client leaves after a garbage collection", () =>
       afterAbort,
     }) => {
       const scene = await buildScene(behavior, forceRedirect);
+      const bodyReads = trackBodyReads();
       const canary = newCanary();
       await scene.app.listen({ port: 0, host: "127.0.0.1" });
       const address = scene.app.server.address();
       const port =
         typeof address === "object" && address !== null ? address.port : 0;
 
+      let cellPassed = false;
       try {
         let firstChunkSeen = false;
         const request = http.request({
@@ -454,7 +494,11 @@ describe("tenant stream — the client leaves after a garbage collection", () =>
             "the client never received the first frame",
           );
         }
-        await sleep(READ_STARTED_SETTLE_MS);
+        await waitFor(
+          bodyReads.parkedAfterFirstChunk,
+          READ_PARKED_DEADLINE_MS,
+          READ_PARKED_RULE,
+        );
         const listenersBeforeCollection = scene.abortListeners();
 
         await collectThroughWindow(canary);
@@ -503,9 +547,12 @@ describe("tenant stream — the client leaves after a garbage collection", () =>
             "control arm: a held request has not voted",
           ).toStrictEqual([]);
         }
+        cellPassed = true;
       } finally {
-        await scene.upstream.close();
-        await scene.app.close();
+        await endCell(cellPassed, async () => {
+          await scene.upstream.close();
+          await scene.app.close();
+        });
       }
     },
     20_000,
