@@ -107,6 +107,7 @@ describe("classify", () => {
       error_class: "upstream-redirect-blocked",
       breaker_delta: 1,
     });
+    expect(log.error, "every upstream failure writes exactly one cause line").toHaveBeenCalledTimes(1);
     expect(log.error, "every upstream failure writes one cause line; an answer with no transport cause carries nulls").toHaveBeenCalledWith({
       req_id: "req-1",
       cause_code: null,

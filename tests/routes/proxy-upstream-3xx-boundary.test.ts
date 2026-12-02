@@ -27,6 +27,9 @@ const PATH_CANARY = "secret-path-canary-5f2a";
 const QUERY_CANARY = "secret-query-canary-5f2a";
 const LOCATION = `http://${HOST_CANARY}/${PATH_CANARY}?key=${QUERY_CANARY}`;
 
+// Pino's number for the error level.
+const PINO_ERROR_LEVEL = 50;
+
 // Fields the logger adds to every line; they are not part of an event.
 const LOGGER_FIELDS = ["hostname", "level", "pid", "reqId", "time"];
 
@@ -93,10 +96,13 @@ beforeEach(() => {
 });
 
 describe("upstream 3xx at the real boundary — what the consumer receives", () => {
-  it("answers a buffered 302 with the sanitized 502 and nothing of the upstream's answer", async () => {
+  it.each([
+    { call: "buffered", stream: false },
+    { call: "streaming", stream: true },
+  ])("answers a $call 302 with the sanitized 502 and nothing of the upstream's answer", async ({ stream }) => {
     const { response, answersSent } = await requestThroughGateway(
       redirectAnswer,
-      false,
+      stream,
     );
 
     // Positive control: the upstream did send its body and its Location, so
@@ -210,11 +216,17 @@ describe("upstream 3xx at the real boundary — what the logs carry", () => {
         "upstream_status",
       ]);
 
-      const alerts = capture.byEvent("operational_alert");
+      // Every line at error level, in order. The cause line has no event name,
+      // so the two lines are told apart by their fields.
       expect(
-        alerts.map((line) => eventFields(line)),
-        "the alert line carries only its allowlisted fields",
-      ).toStrictEqual([["alert", "event", "req_id"]]);
+        capture.logs
+          .filter((line) => line.level === PINO_ERROR_LEVEL)
+          .map((line) => eventFields(line)),
+        "a blocked 3xx writes exactly two error lines, one cause line and then the alert, each with only its allowlisted fields",
+      ).toStrictEqual([
+        ["cause_code", "cause_name", "req_id"],
+        ["alert", "event", "req_id"],
+      ]);
 
       // A net, not the ruler: the fields above are the allowlist; this only
       // catches a value of Location that slipped into any line by another way.
