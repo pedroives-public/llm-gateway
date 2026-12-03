@@ -5,6 +5,10 @@ import {
   type OpenAIClient,
 } from "../../src/upstream/openai.js";
 import { listenEphemeral } from "../helpers/ephemeral-server.js";
+import {
+  UPSTREAM_CLOSE_DEADLINE_MS,
+  withinDeadline,
+} from "../helpers/streaming-seams.js";
 
 // CONTRACT PIN — what a 421 from the configured endpoint becomes, on the real
 // adapter and the runtime's own fetch. When the body can be re-read, the
@@ -100,6 +104,17 @@ describe("contract pin — a 421 from the configured endpoint, real adapter and 
       outcomeRule,
       requests,
     }) => {
+      const countRule = `Node ${process.version}: HTTP ${status} must reach the upstream as exactly ${requests} complete request(s). The gateway's handling of a 421 was decided on the runtime's single re-send`;
+
+      // fetch can settle before the upstream has received every send: a
+      // runtime that re-sends without the body rejects at once. The cell reads
+      // the sends only after the expected count arrived, so such a re-send
+      // fails on its body and not as a missing send.
+      let markExpectedSendsReceived = (): void => {};
+      const expectedSendsReceived = new Promise<void>((resolve) => {
+        markExpectedSendsReceived = resolve;
+      });
+
       const receivedRequests: ReceivedRequest[] = [];
       const server = http.createServer((req, res) => {
         const chunks: Buffer[] = [];
@@ -112,6 +127,9 @@ describe("contract pin — a 421 from the configured endpoint, real adapter and 
             authorization: req.headers.authorization,
             complete: req.complete,
           });
+          if (receivedRequests.length >= requests) {
+            markExpectedSendsReceived();
+          }
           res.writeHead(status, { "content-type": "application/json" });
           res.end(responseBody);
         });
@@ -125,11 +143,13 @@ describe("contract pin — a 421 from the configured endpoint, real adapter and 
         });
 
         const result = await run(client, new AbortController().signal);
+        await withinDeadline(
+          expectedSendsReceived,
+          UPSTREAM_CLOSE_DEADLINE_MS,
+          countRule,
+        );
 
-        expect(
-          receivedRequests,
-          `Node ${process.version}: HTTP ${status} must reach the upstream as exactly ${requests} complete request(s). The gateway's handling of a 421 was decided on the runtime's single re-send`,
-        ).toHaveLength(requests);
+        expect(receivedRequests, countRule).toHaveLength(requests);
 
         for (const request of receivedRequests) {
           expect(
