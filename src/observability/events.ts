@@ -90,6 +90,7 @@ export type ReqCompleteTerminal =
   | "UPSTREAM_QUOTA"
   | "UPSTREAM_429"
   | "UPSTREAM_OTHER_4XX"
+  | "UPSTREAM_MISDIRECTED"
   | "REDIRECT_BLOCKED"
   | "RESPONSE_TOO_LARGE"
   | "200_NON_SSE"
@@ -134,6 +135,8 @@ export interface ReqCompletePayload {
   attempts: number;
   retry_disposition: RetryDisposition;
   terminal?: ReqCompleteTerminal;
+  // The upstream's status, present only with the REDIRECT_BLOCKED terminal.
+  upstream_status?: number;
 }
 
 export interface ReqRejectPayload {

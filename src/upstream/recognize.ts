@@ -22,11 +22,6 @@ export type RawFacts =
     }
   | {
       resolved: false;
-      rejection: "redirect";
-      cause_message: string;
-    }
-  | {
-      resolved: false;
       rejection: "abort";
       abort_kind: string;
     };
@@ -38,15 +33,16 @@ export type UnrecognizedRejection = {
 export type RejectionFacts = Extract<RawFacts, { resolved: false }>;
 export type ResponseFacts = Extract<RawFacts, { resolved: true }>;
 export type RejectionRecognition =
-  | Extract<
-      Outcome,
-      { kind: "network_failed" | "aborted" | "redirect_blocked" }
-    >
+  | Extract<Outcome, { kind: "network_failed" | "aborted" }>
   | UnrecognizedRejection;
 export type ResponseRecognition = Extract<
   Outcome,
-  { kind: "ok" | "upstream_error" | "undecodable" }
+  { kind: "ok" | "upstream_error" | "undecodable" | "upstream_3xx" | "upstream_misdirected" }
 >;
+export type ResponseHeadRecognition =
+  | Extract<Outcome, { kind: "upstream_3xx" }>
+  | Extract<Outcome, { kind: "upstream_misdirected" }>
+  | { kind: "undecided" };
 
 const PRE_SEND_PROVEN_CODES: readonly string[] = [
   "ENOTFOUND",
@@ -62,13 +58,26 @@ const POSSIBLY_POST_SEND_CODES: readonly string[] = [
   "UND_ERR_SOCKET",
 ];
 
-// Free-text internals of undici's redirect:"error" rejection, not a contract.
-// Matched exactly on purpose: if a Node bump rewords it, redirects fall to
-// unrecognized (fail-loud 500 + boundary log) instead of silently matching.
-export const REDIRECT_BLOCKED_MESSAGE = "unexpected redirect";
-
-function isSuccessStatus(status: number): boolean {
+// The one definition of a 2xx: the body-stage recognition and the adapter's
+// two branch points consult it.
+export function isSuccessStatus(status: number): boolean {
   return status >= 200 && status < 300;
+}
+
+function is3xxStatus(status: number): boolean {
+  return status >= 300 && status < 400;
+}
+
+export function recognizeResponseHead(status: number): ResponseHeadRecognition {
+  if (status === 421) {
+    return { kind: "upstream_misdirected", status };
+  }
+
+  if (!is3xxStatus(status)) {
+    return { kind: "undecided" };
+  }
+
+  return { kind: "upstream_3xx", status };
 }
 
 function isRecognizedAbortKind(
@@ -96,17 +105,18 @@ export function recognizeRejection(raw: RejectionFacts): RejectionRecognition {
         return { kind: "network_failed", pre_send_proven: false };
       }
       return { kind: "unrecognized" };
-    case "redirect":
-      if (raw.cause_message === REDIRECT_BLOCKED_MESSAGE) {
-        return { kind: "redirect_blocked" };
-      }
-      return { kind: "unrecognized" };
     default:
       return assertNever(raw);
   }
 }
 
 export function recognizeResponse(raw: ResponseFacts): ResponseRecognition {
+  const recognizedHead = recognizeResponseHead(raw.status);
+
+  if (recognizedHead.kind !== "undecided") {
+    return recognizedHead;
+  }
+
   if (raw.parsed) {
     return { kind: "ok", status: raw.status, body_parsed: raw.body_parsed };
   }

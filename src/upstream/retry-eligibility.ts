@@ -20,7 +20,11 @@ export function isRetryEligible(outcome: ErrorOutcome): boolean {
       return outcome.pre_send_proven;
     // A blocked redirect cannot clear within the retry budget: the upstream
     // answers 3xx again until the deployment endpoint config changes.
-    case "redirect_blocked":
+    case "upstream_3xx":
+      return false;
+    // The runtime already sent the request a second time inside the same
+    // fetch call, so the gateway adds no attempt of its own.
+    case "upstream_misdirected":
       return false;
     case "aborted":
       return false;

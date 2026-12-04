@@ -49,6 +49,7 @@ import {
   deriveRetryDisposition,
   isSanitizedUpstreamTerminal,
   terminalForErrorOutcome,
+  upstreamStatusForErrorOutcome,
 } from "./proxy-error-outcome.js";
 import { sendProxyError } from "./proxy-error-handler.js";
 import {
@@ -118,7 +119,7 @@ export interface ProxyRouteOptions {
   upstreamBuffered: (
     body: ChatCompletionsBody,
     signal: AbortSignal,
-    log: Logger,
+    log: Logger & MinLogger,
   ) => Promise<Outcome>;
   upstreamStreaming?: (
     body: ChatCompletionsBody,
@@ -769,6 +770,7 @@ export const proxyRoute: FastifyPluginAsync<ProxyRouteOptions> = async (
             attempts,
             retry_disposition: retryDisposition,
             terminal: reqCompleteTerminal,
+            upstream_status: upstreamStatusForErrorOutcome(outcome),
           });
 
           reply

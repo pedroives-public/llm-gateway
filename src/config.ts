@@ -12,19 +12,23 @@ export const HTTP_SERVER_OPTIONS = {
   connectionsCheckingInterval: 5_000,
 } as const;
 
-// Post-auth admission capacity: floor(120.2 MiB MemAvailable on the deploy
-// target x 0.85 safety factor / 8.0 MiB per in-flight request) = 12, measured
-// 2026-11-18. 120.2 is the lowest of three readings, and opening the database
-// pool with ten lookups moved it by less than 1 MiB. The 8.0 MiB is the peak
-// for a 1.5 MiB body of conversation text and a 1 MiB response, with every
-// response landing at once. Other body shapes cost more.
-// The Fly edge hard_limit (15) is the blind backstop sitting above this gate.
-export const ADMISSION_CAPACITY_POST_AUTH = 12;
+// Post-auth admission capacity: floor((120.2 MiB MemAvailable on the deploy
+// target x 0.85 safety factor - 22.1 MiB fixed part) / 9.342 MiB per
+// in-flight request) = 8. 120.2 is the lowest of four readings (2026-11-18
+// and 2026-11-29), and opening the database pool with ten lookups moved it by
+// less than 1 MiB. The fixed part is what the process gains once large bodies
+// are in flight, whatever their number (measured 2026-11-29). The 9.342 MiB
+// is the peak each request adds with a 1.5 MiB body of conversation text and
+// a 1 MiB response, every response landing at once, under redirect: "manual",
+// which keeps one copy of the request body until the response ends (measured
+// 2026-11-26 and 2026-11-29). Other body shapes cost more.
+// The Fly edge hard_limit (10) is the blind backstop sitting above this gate.
+export const ADMISSION_CAPACITY_POST_AUTH = 8;
 
-// Pre-auth admission capacity: min of socket-buffer headroom (floor(24 MiB
-// left by the post-auth budget / 1.38 MiB tcp_rmem max) = 17) and the
-// auth-phase drain chain (10 DB connections / 2 s statement_timeout x 2 s
-// residence = 10, binds).
+// Pre-auth admission capacity: min of socket-buffer headroom (floor(23.4 MiB
+// left of the 120.2 after the fixed part and the 8 post-auth slots / 1.38 MiB
+// tcp_rmem max) = 16) and the auth-phase drain chain (10 DB connections / 2 s
+// statement_timeout x 2 s residence = 10, binds).
 // Inputs pinned by tests/reliability/admission-derivation-pin.test.ts.
 export const ADMISSION_CAPACITY_PRE_AUTH = 10;
 
@@ -35,7 +39,7 @@ export const ADMISSION_CAPACITY_PRE_AUTH = 10;
 // under 300 s, the default outbound dispatcher's headersTimeout and
 // bodyTimeout, so the gateway's own deadline fires first. Output that fits
 // after the silent phase: (280 - 133) s x ~62 tokens/s (same day) = ~9k
-// tokens. Cost: 12 post-auth slots held up to 280 s admit ~2.6 requests/min.
+// tokens. Cost: 8 post-auth slots held up to 280 s admit ~1.7 requests/min.
 // Corridor pinned by tests/reliability/total-duration-derivation-pin.test.ts.
 export const STREAM_TOTAL_DURATION_MS = 280_000;
 

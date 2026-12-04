@@ -144,7 +144,11 @@ function statusForErrorOutcome(
       return 502;
     // Proxy-boundary failure on the operator's side (stale endpoint config or
     // an upstream that started redirecting): 502, never a passthrough.
-    case "redirect_blocked":
+    case "upstream_3xx":
+      return 502;
+    // The failure is between the gateway and the upstream, not in the
+    // consumer's request: 502, and the gateway never answers 421 itself.
+    case "upstream_misdirected":
       return 502;
     case "network_failed":
       return errorClass === "gateway-fault" ? 504 : 502;
@@ -207,8 +211,10 @@ export function terminalForErrorOutcome(
         default:
           return assertNever(outcome.undecodable_kind);
       }
-    case "redirect_blocked":
+    case "upstream_3xx":
       return "REDIRECT_BLOCKED";
+    case "upstream_misdirected":
+      return "UPSTREAM_MISDIRECTED";
     case "aborted":
       switch (outcome.abort_kind) {
         case "response_size_cap":
@@ -225,6 +231,16 @@ export function terminalForErrorOutcome(
     default:
       return assertNever(outcome);
   }
+}
+
+// The upstream's own status for the request-complete line, only for a 3xx:
+// its terminal, REDIRECT_BLOCKED, covers a hundred statuses and the answered
+// status is the gateway's 502. Every other terminal already shows the
+// upstream's status in the recorded status or in the terminal's name.
+export function upstreamStatusForErrorOutcome(
+  outcome: ErrorOutcome,
+): number | undefined {
+  return outcome.kind === "upstream_3xx" ? outcome.status : undefined;
 }
 
 export function bodyForErrorOutcome(
@@ -267,12 +283,21 @@ export function bodyForErrorOutcome(
     case "undecodable":
       return UPSTREAM_DECODE_ERROR_BODY;
 
-    case "redirect_blocked":
+    case "upstream_3xx":
       return {
         error: {
           message: "upstream redirect blocked",
           type: "server_error",
           code: "upstream_redirect_blocked",
+        },
+      };
+
+    case "upstream_misdirected":
+      return {
+        error: {
+          message: "upstream misdirected request",
+          type: "server_error",
+          code: "upstream_misdirected",
         },
       };
 

@@ -14,6 +14,7 @@ import {
 } from "../observability/events.js";
 import { isInsufficientQuota } from "../upstream/quota.js";
 import type { ErrorOutcome } from "../upstream/outcome.js";
+import { assertNever } from "../upstream/assert-never.js";
 
 const PROBE_REQUEST_ID = "breaker_probe";
 
@@ -23,39 +24,50 @@ type ProbeDecision = {
 };
 
 function decideProbeOutcome(response: ErrorOutcome): ProbeDecision {
-  if (response.kind === "redirect_blocked") {
-    return {
-      outcome: "FAILURE",
-      alert: "upstream_redirect_blocked",
-    };
-  }
+  switch (response.kind) {
+    case "upstream_3xx":
+      return {
+        outcome: "FAILURE",
+        alert: "upstream_redirect_blocked",
+      };
 
-  if (response.kind !== "upstream_error") {
-    return { outcome: "FAILURE" };
-  }
+    case "upstream_misdirected":
+      return {
+        outcome: "FAILURE",
+      };
 
-  if (response.status === 401) {
-    return { outcome: "FAILURE", alert: "upstream_auth_failure" };
-  }
+    case "upstream_error":
+      if (response.status === 401) {
+        return { outcome: "FAILURE", alert: "upstream_auth_failure" };
+      }
 
-  if (isInsufficientQuota(response)) {
-    return { outcome: "FAILURE", alert: "upstream_quota_exhausted" };
-  }
+      if (isInsufficientQuota(response)) {
+        return { outcome: "FAILURE", alert: "upstream_quota_exhausted" };
+      }
 
-  if (
-    response.status === 400 ||
-    response.status === 404 ||
-    response.status === 413 ||
-    response.status === 422
-  ) {
-    return { outcome: "SUCCESS", alert: "upstream_probe_rejected" };
-  }
+      if (
+        response.status === 400 ||
+        response.status === 404 ||
+        response.status === 413 ||
+        response.status === 422
+      ) {
+        return { outcome: "SUCCESS", alert: "upstream_probe_rejected" };
+      }
 
-  if (response.status === 403) {
-    return { outcome: "FAILURE", alert: "upstream_probe_access_denied" };
-  }
+      if (response.status === 403) {
+        return { outcome: "FAILURE", alert: "upstream_probe_access_denied" };
+      }
 
-  return { outcome: "FAILURE" };
+      return { outcome: "FAILURE" };
+
+    case "undecodable":
+    case "network_failed":
+    case "aborted":
+      return { outcome: "FAILURE" };
+
+    default:
+      return assertNever(response);
+  }
 }
 
 type ProbeRunnerDependencies = {
@@ -99,9 +111,10 @@ export function createProbeRunner({
     let alert: AlertName | undefined;
     let caughtError: { value: unknown } | undefined;
 
-    // After a garbage collection, with redirect "error", the abort no longer
-    // reaches a body read in progress (the runtime drops its abort listener).
-    // Cancelling the reader still ends the read and closes the connection.
+    // Ends a body read at an abort without relying on the runtime to deliver
+    // that abort to the read: a runtime can drop its abort listener after a
+    // garbage collection (redirect "error" did, on Node 22). Cancelling the
+    // reader ends the read and closes the connection either way.
     const cancelReaderAfterAbort = (): void => {
       if (reader === undefined || readerCancelledByAbort) return;
 
@@ -130,7 +143,8 @@ export function createProbeRunner({
     });
     // Registered before the request starts, so it runs before the runtime's
     // own abort listener: the cancel finds the body still open instead of
-    // already errored.
+    // already errored, and no upstream_cancel_rejected line is written at
+    // every expiry.
     probeSignal.addEventListener("abort", cancelReaderAfterAbort, {
       once: true,
     });

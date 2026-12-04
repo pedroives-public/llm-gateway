@@ -1,7 +1,10 @@
 import type { Outcome } from "./outcome.js";
 import {
+  isSuccessStatus,
   recognizeResponse,
+  recognizeResponseHead,
   type ResponseFacts,
+  type ResponseHeadRecognition,
 } from "./recognize.js";
 import {
   resolveRejection,
@@ -24,7 +27,7 @@ export interface OpenAIClientConfig {
 export type BufferedUpstream = (
   body: unknown,
   signal: AbortSignal,
-  log: Logger,
+  log: Logger & MinLogger,
 ) => Promise<Outcome>;
 
 export type StreamingUpstream = (
@@ -40,6 +43,26 @@ export interface OpenAIClient {
 
 type CappedRead = { capped: true } | { capped: false; bodyText: string };
 
+// Asks the head question before any body read. A 3xx and a 421 are answered
+// from their status alone, so their body is never read, only released: a body
+// that stayed open would otherwise hold the call until the request clock
+// expired. A null body (a 304) has nothing to release.
+async function recognizeAndRelease(
+  response: Response,
+  log: Logger & MinLogger,
+): Promise<ResponseHeadRecognition> {
+  const recognizedHead = recognizeResponseHead(response.status);
+
+  if (recognizedHead.kind !== "undecided") {
+    if (response.body !== null) {
+      const reader = response.body.getReader();
+      await cancelStream(reader, log, "upstream_adapter");
+    }
+  }
+
+  return recognizedHead;
+}
+
 export function createOpenAIClient(config: OpenAIClientConfig): OpenAIClient {
   const endpoint = `${config.baseURL}/chat/completions`;
 
@@ -51,10 +74,12 @@ export function createOpenAIClient(config: OpenAIClientConfig): OpenAIClient {
         "content-type": "application/json",
       },
       body: JSON.stringify(body),
-      // Fail-closed egress: a 3xx from the configured endpoint is an
-      // operator-config fault; following it would replay the request
-      // (tenant body included) against an unvetted host.
-      redirect: "error",
+      // A 3xx from the configured endpoint is an operator-config fault. With
+      // "manual" the runtime follows nothing and returns the 3xx as a
+      // response, which the adapter decides at the head. "error" refuses it
+      // too, but loses the caller's abort on a body read after a garbage
+      // collection (measured on Node 22).
+      redirect: "manual",
       signal,
     });
 
@@ -65,6 +90,11 @@ export function createOpenAIClient(config: OpenAIClientConfig): OpenAIClient {
     } catch (err) {
       // resolveRejection owns rejections: network/abort → Outcome, else re-throw.
       return resolveRejection(err, signal, log);
+    }
+
+    const recognizedHead = await recognizeAndRelease(response, log);
+    if (recognizedHead.kind !== "undecided") {
+      return recognizedHead;
     }
 
     return readAndRecognize(response, signal, log);
@@ -79,7 +109,12 @@ export function createOpenAIClient(config: OpenAIClientConfig): OpenAIClient {
       return resolveRejection(err, signal, log);
     }
 
-    if (response.status < 200 || response.status >= 300) {
+    const recognizedHead = await recognizeAndRelease(response, log);
+    if (recognizedHead.kind !== "undecided") {
+      return recognizedHead;
+    }
+
+    if (!isSuccessStatus(response.status)) {
       const recognized = await readAndRecognize(response, signal, log);
 
       // A rejected or capped read passes through as it is; only recognition
@@ -151,7 +186,7 @@ function toResponseFacts(
   bodyText: string,
   retryAfter: string | undefined,
 ): ResponseFacts {
-  if (status >= 200 && status < 300) {
+  if (isSuccessStatus(status)) {
     try {
       return {
         resolved: true,

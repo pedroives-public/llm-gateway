@@ -95,20 +95,48 @@ describe("classify", () => {
     });
   });
 
-  it("classifies a blocked redirect as upstream-redirect-blocked, breaker delta 1 (certain failure until config changes)", () => {
+  it("classifies an upstream 3xx as upstream-redirect-blocked, breaker delta 1 (certain failure until config changes)", () => {
     const log = makeLog();
-    const expected = {
+
+    const result = classify({ kind: "upstream_3xx", status: 304 }, log, "req-1");
+
+    expect(
+      result,
+      "every 3xx fails with certainty until the endpoint config changes, so it counts toward the breaker",
+    ).toEqual({
       error_class: "upstream-redirect-blocked",
       breaker_delta: 1,
-    };
-
-    const result = classify({ kind: "redirect_blocked" }, log, "req-1");
-    expect(result).toEqual(expected);
-    expect(log.error).toHaveBeenCalledWith({
+    });
+    expect(log.error, "every upstream failure writes exactly one cause line").toHaveBeenCalledTimes(1);
+    expect(log.error, "every upstream failure writes one cause line; an answer with no transport cause carries nulls").toHaveBeenCalledWith({
       req_id: "req-1",
       cause_code: null,
       cause_name: null,
     });
+  });
+
+  it("classifies an upstream 421 as upstream-fault, breaker delta 1, with exactly one cause line", () => {
+    const log = makeLog();
+
+    const result = classify(
+      { kind: "upstream_misdirected", status: 421 },
+      log,
+      "req-1",
+    );
+
+    expect(
+      result,
+      "a 421 already survived a second send on a new connection, so it counts toward the breaker",
+    ).toEqual({
+      error_class: "upstream-fault",
+      breaker_delta: 1,
+    });
+    expect(
+      log.error.mock.calls,
+      "a 421 writes exactly one cause line, and with no transport cause both fields are null",
+    ).toStrictEqual([
+      [{ req_id: "req-1", cause_code: null, cause_name: null }],
+    ]);
   });
 
   it("classifies an upstream 5xx as retryable, terminal-class upstream-retry-exhausted, breaker delta 1", () => {

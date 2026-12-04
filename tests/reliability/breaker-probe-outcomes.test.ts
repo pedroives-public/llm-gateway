@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import http from "node:http";
 import {
   afterEach,
@@ -9,7 +10,10 @@ import {
 } from "vitest";
 import type { StreamingUpstream } from "../../src/upstream/openai.js";
 import type { StreamingAdapter } from "../../src/upstream/stream.js";
+import { stubBreaker } from "../helpers/breaker-stubs.js";
 import { listenEphemeral } from "../helpers/ephemeral-server.js";
+import { bearer, fakeAuthDb } from "../helpers/fake-auth-db.js";
+import { makeLogCapture } from "../log-capture.js";
 
 // Every way a recovery probe can end, through the real adapter and a real
 // socket: the adapter decides which outcome each response becomes, so a fake
@@ -95,6 +99,7 @@ describe("breaker probe — outcome table", () => {
     { scene: "[DONE] inside the clock", response: sse("data: [DONE]\n\n"), outcome: "SUCCESS", alerts: [], because: "[DONE] is the evidence of recovery and raises nothing" },
     { scene: "500", response: json(500), outcome: "FAILURE", alerts: [], because: "a 5xx is the upstream failing, which the breaker already reports" },
     { scene: "503", response: json(503), outcome: "FAILURE", alerts: [], because: "a 5xx is the upstream failing, which the breaker already reports" },
+    { scene: "500 with a body over the size cap", response: json(500, "x".repeat(2 * 1024 * 1024)), outcome: "FAILURE", alerts: [], because: "an error body too large to read proves no recovery" },
     { scene: "429 rate limit", response: json(429), outcome: "FAILURE", alerts: [], because: "a plain 429 says not now, and summons nobody" },
     { scene: "429 insufficient_quota", response: json(429, QUOTA_BODY), outcome: "FAILURE", alerts: ["upstream_quota_exhausted"], because: "no quota needs the operator, and retrying in 60 s will not fix it" },
     { scene: "401", response: json(401), outcome: "FAILURE", alerts: ["upstream_auth_failure"], because: "a rejected deployment credential needs the operator" },
@@ -106,7 +111,8 @@ describe("breaker probe — outcome table", () => {
     { scene: "408", response: json(408), outcome: "FAILURE", alerts: [], because: "a 4xx that says not now proves nothing about recovery" },
     { scene: "409", response: json(409), outcome: "FAILURE", alerts: [], because: "a 4xx that says not now proves nothing about recovery" },
     { scene: "418, a status nobody named", response: json(418), outcome: "FAILURE", alerts: [], because: "a status not named proves nothing about recovery" },
-    { scene: "300, a 3xx fetch does not follow", response: json(300), outcome: "FAILURE", alerts: [], because: "a status not named proves nothing about recovery" },
+    { scene: "421", response: json(421), outcome: "FAILURE", alerts: [], because: "an upstream that refuses the address proves no recovery, and the probe raises no alert for it" },
+    { scene: "300, a 3xx fetch does not follow", response: json(300), outcome: "FAILURE", alerts: ["upstream_redirect_blocked"], because: "an endpoint that answers 3xx is a deployment fault the operator must fix" },
     { scene: "SSE 200 without [DONE]", response: sse("data: {}\n\n"), outcome: "FAILURE", alerts: [], because: "a stream that ends without [DONE] proves no recovery" },
     { scene: "200 that is not SSE", response: json(200, "{}"), outcome: "FAILURE", alerts: [], because: "a 2xx without [DONE] proves no recovery" },
     { scene: "302 redirect", response: { status: 302, headers: { location: "http://127.0.0.1:1/" }, body: "" }, outcome: "FAILURE", alerts: ["upstream_redirect_blocked"], because: "an endpoint that redirects is a deployment fault the operator must fix" },
@@ -183,6 +189,80 @@ describe("breaker probe — outcome table", () => {
     ).toEqual(["upstream_probe_access_denied"]);
   });
 
+  // The redirect alert is once per process and shared with the tenant path.
+  // The tenant request runs through the real route, loaded in the same module
+  // registry as the probe, so both reach the same record of fired alerts.
+  it.each([
+    { scene: "300", response: json(300) },
+    {
+      scene: "302 with Location",
+      response: {
+        status: 302,
+        headers: { location: "http://127.0.0.1:1/" },
+        body: "",
+      },
+    },
+  ])(
+    "$scene after a tenant request raised the redirect alert votes FAILURE and raises nothing",
+    async ({ response }) => {
+      const { buildApp } = await import("../../src/app.js");
+      const { proxyRoute } = await import("../../src/routes/proxy.js");
+      const { createProbeRunner } = await import(
+        "../../src/reliability/breaker-probe.js"
+      );
+      const tenantCapture = makeLogCapture();
+      const app = await buildApp({
+        logger: tenantCapture.logger,
+        db: fakeAuthDb(randomUUID()),
+        registerProtected: async (scope) => {
+          await scope.register(proxyRoute, {
+            breaker: stubBreaker,
+            upstreamBuffered: () =>
+              Promise.resolve({ kind: "upstream_3xx", status: 302 }),
+          });
+        },
+      });
+      try {
+        await app.inject({
+          method: "POST",
+          url: "/v1/chat/completions",
+          headers: { authorization: bearer() },
+          payload: {
+            model: "gpt-4o-mini",
+            messages: [{ role: "user", content: "hi" }],
+          },
+        });
+      } finally {
+        await app.close();
+      }
+      // Positive control: without the tenant's alert in this process, a
+      // silent probe below would say nothing about the rule.
+      expect(
+        tenantCapture.byEvent("operational_alert").map((line) => line.alert),
+        "the scene needs the tenant request to have raised the redirect alert",
+      ).toEqual(["upstream_redirect_blocked"]);
+
+      const captured = capturingLog();
+      const vote = vi.fn();
+      await withUpstream(response, async ({ streaming }) => {
+        await createProbeRunner({
+          streaming,
+          model: "probe-model",
+          log: captured.log,
+        })(vote, NOT_CLOSING);
+      });
+
+      expect(
+        vote.mock.calls,
+        "a 3xx proves no recovery, whoever alerted first",
+      ).toEqual([["FAILURE"]]);
+      expect(
+        captured.alerts(),
+        "the redirect alert fires once per process and the tenant path already raised it: the probe adds nothing",
+      ).toEqual([]);
+    },
+  );
+
   // Alerts fire once per process by name: if a refused config and a denied
   // account shared a name, the earlier one would silence the outage.
   it("still alerts a denied account after a refused probe config alerted", async () => {
@@ -241,6 +321,105 @@ describe("breaker probe — outcome table", () => {
       },
     ]);
   });
+});
+
+// Real-time bound for the probe's result after the cooldown. The upstream is
+// local and answers at once.
+const PROBE_RESULT_DEADLINE_MS = 2_000;
+
+describe("breaker probe — what its result does to the real breaker", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    // The cooldown moves on demand, and the probe's sockets stay real.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    {
+      scene: "a 421",
+      response: json(421),
+      recognized: "upstream_misdirected",
+      transitions: ["CLOSED to OPEN", "OPEN to HALF_OPEN", "HALF_OPEN to OPEN"],
+      state: "OPEN",
+      because: "a 421 proves no recovery: the breaker returns to OPEN",
+    },
+    // Control: the same scene closes the breaker when the probe succeeds, so
+    // the OPEN above is the 421's result and not a breaker that never moves.
+    {
+      scene: "[DONE] (control)",
+      response: sse("data: [DONE]\n\n"),
+      recognized: "accepted_stream",
+      transitions: ["CLOSED to OPEN", "OPEN to HALF_OPEN", "HALF_OPEN to CLOSED"],
+      state: "CLOSED",
+      because: "control: a probe that meets [DONE] closes the breaker",
+    },
+  ])(
+    "$scene leaves the breaker $state and raises no alert",
+    async ({ response, recognized, transitions, state, because }) => {
+      const { createCircuitBreaker } = await import(
+        "../../src/reliability/circuit-breaker.js"
+      );
+      const { createProbeRunner } = await import(
+        "../../src/reliability/breaker-probe.js"
+      );
+      const captured = capturingLog();
+      const kinds: string[] = [];
+
+      await withUpstream(response, async ({ streaming }) => {
+        const breaker = createCircuitBreaker(
+          captured.log,
+          createProbeRunner({
+            streaming: async (...args) => {
+              const result = await streaming(...args);
+              kinds.push(result.kind);
+              return result;
+            },
+            model: "probe-model",
+            log: captured.log,
+          }),
+        );
+
+        try {
+          for (let i = 0; i < 5; i++) breaker.recordResult("FAILURE");
+          await vi.advanceTimersByTimeAsync(OPEN_MS);
+
+          const startedAt = performance.now();
+          while (
+            !captured.lines.some((line) => line.event === "breaker_probe_result")
+          ) {
+            if (performance.now() - startedAt > PROBE_RESULT_DEADLINE_MS) {
+              throw new Error("the probe never recorded its result");
+            }
+            await new Promise<void>((resolve) => {
+              realSetImmediate(resolve);
+            });
+          }
+
+          expect(
+            kinds,
+            "the scene needs the adapter to recognize this response",
+          ).toEqual([recognized]);
+          expect(
+            captured.lines
+              .filter((line) => line.event === "cb_state_change")
+              .map((line) => `${String(line.from)} to ${String(line.to)}`),
+            because,
+          ).toEqual(transitions);
+          expect(breaker.getState(), because).toBe(state);
+          expect(
+            captured.alerts(),
+            "neither result in this scene raises an alert",
+          ).toEqual([]);
+        } finally {
+          breaker.close();
+        }
+      });
+    },
+  );
 });
 
 describe("breaker probe — nothing from the upstream reaches the logs", () => {
