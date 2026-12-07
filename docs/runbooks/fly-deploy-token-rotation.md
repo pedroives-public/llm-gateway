@@ -28,7 +28,8 @@ Two identities, as everywhere in this repository:
 
 | Token | Created | Expires (UTC) | Rotate by |
 |---|---|---|---|
-| `1wDMDnOq…` (current) | 2026-11-09 | 2026-12-09 19:59 | **2026-12-07** |
+| `kR2V2MAb…` (current) | 2026-12-04 | 2027-01-03 18:19 | **2027-01-01** |
+| `1wDMDnOq…` | 2026-11-09 | 2026-12-09 19:59 | rotated 2026-12-04 (revoked 2026-12-07 18:44 UTC) |
 | `ywyeyxmb…` | 2026-10-18 | 2026-11-17 20:44 | rotated 2026-11-09 (revoked 20:13 UTC) |
 | `1wDMDnOq…` | 2026-09-24 | 2026-10-24 17:49 | rotated 2026-10-18 (revoked 20:56 UTC) |
 | `BgRyRGOe…` | 2026-08-27 | 2026-09-26 17:02 | rotated 2026-09-24 (revoked 17:59 UTC) |
