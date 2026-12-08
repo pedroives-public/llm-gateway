@@ -26,9 +26,9 @@ export const HTTP_SERVER_OPTIONS = {
 export const ADMISSION_CAPACITY_POST_AUTH = 8;
 
 // Pre-auth admission capacity: min of socket-buffer headroom (floor(23.4 MiB
-// left of the 120.2 after the fixed part and the 8 post-auth slots / 1.38 MiB
-// tcp_rmem max) = 16) and the auth-phase drain chain (10 DB connections / 2 s
-// statement_timeout x 2 s residence = 10, binds).
+// left of the 120.2 after the fixed part and the 8 post-auth slots / 1.445
+// MiB tcp_rmem max) = 16) and the auth-phase drain chain (10 DB connections
+// / 2 s statement_timeout x 2 s residence = 10, binds).
 // Inputs pinned by tests/reliability/admission-derivation-pin.test.ts.
 export const ADMISSION_CAPACITY_PRE_AUTH = 10;
 
