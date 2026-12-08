@@ -26,10 +26,12 @@ import { BODY_LIMIT_BYTES } from "../../src/routes/proxy.js";
 const T_PRE_MAX_MS = 2000;
 
 // Largest receive buffer the kernel gives one TCP socket on the deploy
-// target: the third value of net.ipv4.tcp_rmem, 1,448,160 bytes, read on the
-// machine on 2026-08-25. A connection parked before authentication can make
-// the kernel hold this much.
-const TCP_RMEM_MAX_MIB = 1.38;
+// target: the third value of net.ipv4.tcp_rmem, read on the machine. Three
+// readings: 1,448,160 bytes on 2026-08-25, 1,515,008 on 2026-12-07 and
+// 1,514,784 on 2026-12-08. The last two come from different boots and
+// differ, so the constant takes the highest reading, rounded up. A connection
+// parked before authentication can make the kernel hold this much.
+const TCP_RMEM_MAX_MIB = 1.445;
 
 describe("pre-auth capacity derivation pin", () => {
   it("K_pre equals the derivation recomputed from its inputs", () => {
