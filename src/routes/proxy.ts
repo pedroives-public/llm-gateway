@@ -83,11 +83,12 @@ const MAX_MODEL_NAME_LENGTH = 256;
 // it. Each list is ordered by model family, oldest first, and the refusal
 // message shows it in that order. A model enters a list only after it
 // answered a request that carries tools on Chat Completions (measured
-// 2026-11-16). gpt-5.6-luna does so only when the request sets
-// reasoning_effort to "none", a setting left to the client.
+// 2026-11-16, and 2026-12-03 for gpt-6-luna). gpt-5.6-luna and gpt-6-luna do
+// so only when the request sets reasoning_effort to "none", a setting left to
+// the client.
 const AVAILABLE_MODELS: Record<PlanTier, readonly string[]> = {
   free: ["gpt-4o-mini"],
-  pro: ["gpt-4o-mini", "gpt-5-mini", "gpt-5.6-luna"],
+  pro: ["gpt-4o-mini", "gpt-5-mini", "gpt-5.6-luna", "gpt-6-luna"],
   enterprise: [
     "gpt-4o-mini",
     "gpt-4.1",
@@ -95,6 +96,7 @@ const AVAILABLE_MODELS: Record<PlanTier, readonly string[]> = {
     "gpt-5.1",
     "gpt-5.2",
     "gpt-5.6-luna",
+    "gpt-6-luna",
   ],
 };
 
