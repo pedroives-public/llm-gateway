@@ -15,8 +15,8 @@ import { makeLogCapture, type CapturedLog } from "../log-capture.js";
 // list is ordered by model family, oldest first:
 //
 //   free        gpt-4o-mini
-//   pro         gpt-4o-mini, gpt-5-mini, gpt-5.6-luna, gpt-6-luna
-//   enterprise  gpt-4o-mini, gpt-4.1, gpt-5-mini, gpt-5.1, gpt-5.2, gpt-5.6-luna,
+//   pro         gpt-4o-mini, gpt-5.6-luna, gpt-6-luna
+//   enterprise  gpt-4o-mini, gpt-4.1, gpt-5.1, gpt-5.2, gpt-5.6-luna,
 //               gpt-6-luna
 //
 // Matching is exact string equality, case included. The checks run in this
@@ -144,12 +144,10 @@ type AllowedRow = { plan: PlanTier; model: string };
 const ALLOWED_ROWS: AllowedRow[] = [
   { plan: "free", model: "gpt-4o-mini" },
   { plan: "pro", model: "gpt-4o-mini" },
-  { plan: "pro", model: "gpt-5-mini" },
   { plan: "pro", model: "gpt-5.6-luna" },
   { plan: "pro", model: "gpt-6-luna" },
   { plan: "enterprise", model: "gpt-4o-mini" },
   { plan: "enterprise", model: "gpt-4.1" },
-  { plan: "enterprise", model: "gpt-5-mini" },
   { plan: "enterprise", model: "gpt-5.1" },
   { plan: "enterprise", model: "gpt-5.2" },
   { plan: "enterprise", model: "gpt-5.6-luna" },
@@ -190,49 +188,65 @@ const REFUSED_ROWS: RefusedRow[] = [
     plan: "pro",
     model: "gpt-4.1",
     message:
-      "gateway: model 'gpt-4.1' is not allowed for tier 'pro'. Allowed: gpt-4o-mini, gpt-5-mini, gpt-5.6-luna, gpt-6-luna",
+      "gateway: model 'gpt-4.1' is not allowed for tier 'pro'. Allowed: gpt-4o-mini, gpt-5.6-luna, gpt-6-luna",
   },
   {
     name: "pro asks for gpt-5.1",
     plan: "pro",
     model: "gpt-5.1",
     message:
-      "gateway: model 'gpt-5.1' is not allowed for tier 'pro'. Allowed: gpt-4o-mini, gpt-5-mini, gpt-5.6-luna, gpt-6-luna",
+      "gateway: model 'gpt-5.1' is not allowed for tier 'pro'. Allowed: gpt-4o-mini, gpt-5.6-luna, gpt-6-luna",
   },
   {
     name: "pro asks for gpt-5.2",
     plan: "pro",
     model: "gpt-5.2",
     message:
-      "gateway: model 'gpt-5.2' is not allowed for tier 'pro'. Allowed: gpt-4o-mini, gpt-5-mini, gpt-5.6-luna, gpt-6-luna",
+      "gateway: model 'gpt-5.2' is not allowed for tier 'pro'. Allowed: gpt-4o-mini, gpt-5.6-luna, gpt-6-luna",
   },
   {
     name: "enterprise asks for gpt-6.1-sol",
     plan: "enterprise",
     model: "gpt-6.1-sol",
     message:
-      "gateway: model 'gpt-6.1-sol' is not allowed for tier 'enterprise'. Allowed: gpt-4o-mini, gpt-4.1, gpt-5-mini, gpt-5.1, gpt-5.2, gpt-5.6-luna, gpt-6-luna",
+      "gateway: model 'gpt-6.1-sol' is not allowed for tier 'enterprise'. Allowed: gpt-4o-mini, gpt-4.1, gpt-5.1, gpt-5.2, gpt-5.6-luna, gpt-6-luna",
+  },
+  // gpt-5-mini was on the pro and enterprise lists. Both plans now refuse it
+  // like any other name.
+  {
+    name: "pro asks for gpt-5-mini",
+    plan: "pro",
+    model: "gpt-5-mini",
+    message:
+      "gateway: model 'gpt-5-mini' is not allowed for tier 'pro'. Allowed: gpt-4o-mini, gpt-5.6-luna, gpt-6-luna",
+  },
+  {
+    name: "enterprise asks for gpt-5-mini",
+    plan: "enterprise",
+    model: "gpt-5-mini",
+    message:
+      "gateway: model 'gpt-5-mini' is not allowed for tier 'enterprise'. Allowed: gpt-4o-mini, gpt-4.1, gpt-5.1, gpt-5.2, gpt-5.6-luna, gpt-6-luna",
   },
   {
     name: "exact match: a dated name is not the listed name",
     plan: "pro",
     model: "gpt-4o-mini-2024-07-18",
     message:
-      "gateway: model 'gpt-4o-mini-2024-07-18' is not allowed for tier 'pro'. Allowed: gpt-4o-mini, gpt-5-mini, gpt-5.6-luna, gpt-6-luna",
+      "gateway: model 'gpt-4o-mini-2024-07-18' is not allowed for tier 'pro'. Allowed: gpt-4o-mini, gpt-5.6-luna, gpt-6-luna",
   },
   {
     name: "exact match: a different case is not the listed name",
     plan: "pro",
     model: "GPT-4o-mini",
     message:
-      "gateway: model 'GPT-4o-mini' is not allowed for tier 'pro'. Allowed: gpt-4o-mini, gpt-5-mini, gpt-5.6-luna, gpt-6-luna",
+      "gateway: model 'GPT-4o-mini' is not allowed for tier 'pro'. Allowed: gpt-4o-mini, gpt-5.6-luna, gpt-6-luna",
   },
   {
     name: "exact match: a trailing space is not the listed name",
     plan: "pro",
-    model: "gpt-5-mini ",
+    model: "gpt-6-luna ",
     message:
-      "gateway: model 'gpt-5-mini ' is not allowed for tier 'pro'. Allowed: gpt-4o-mini, gpt-5-mini, gpt-5.6-luna, gpt-6-luna",
+      "gateway: model 'gpt-6-luna ' is not allowed for tier 'pro'. Allowed: gpt-4o-mini, gpt-5.6-luna, gpt-6-luna",
   },
   // The next four look like a listed name on a screen and are a different
   // text: the comparison takes the text as sent, with no normalization and
@@ -242,28 +256,28 @@ const REFUSED_ROWS: RefusedRow[] = [
     plan: "pro",
     model: "\uff47\uff50\uff54\uff0d\uff14\uff4f\uff0d\uff4d\uff49\uff4e\uff49",
     message:
-      "gateway: model '\uff47\uff50\uff54\uff0d\uff14\uff4f\uff0d\uff4d\uff49\uff4e\uff49' is not allowed for tier 'pro'. Allowed: gpt-4o-mini, gpt-5-mini, gpt-5.6-luna, gpt-6-luna",
+      "gateway: model '\uff47\uff50\uff54\uff0d\uff14\uff4f\uff0d\uff4d\uff49\uff4e\uff49' is not allowed for tier 'pro'. Allowed: gpt-4o-mini, gpt-5.6-luna, gpt-6-luna",
   },
   {
     name: "exact match: a trailing zero-width space is not the listed name",
     plan: "pro",
     model: "gpt-4o-mini\u200b",
     message:
-      "gateway: model 'gpt-4o-mini\u200b' is not allowed for tier 'pro'. Allowed: gpt-4o-mini, gpt-5-mini, gpt-5.6-luna, gpt-6-luna",
+      "gateway: model 'gpt-4o-mini\u200b' is not allowed for tier 'pro'. Allowed: gpt-4o-mini, gpt-5.6-luna, gpt-6-luna",
   },
   {
     name: "exact match: a trailing NUL is not the listed name",
     plan: "pro",
     model: "gpt-4o-mini\u0000",
     message:
-      "gateway: model 'gpt-4o-mini\u0000' is not allowed for tier 'pro'. Allowed: gpt-4o-mini, gpt-5-mini, gpt-5.6-luna, gpt-6-luna",
+      "gateway: model 'gpt-4o-mini\u0000' is not allowed for tier 'pro'. Allowed: gpt-4o-mini, gpt-5.6-luna, gpt-6-luna",
   },
   {
     name: "exact match: a leading byte-order mark is not the listed name",
     plan: "pro",
     model: "\ufeffgpt-4o-mini",
     message:
-      "gateway: model '\ufeffgpt-4o-mini' is not allowed for tier 'pro'. Allowed: gpt-4o-mini, gpt-5-mini, gpt-5.6-luna, gpt-6-luna",
+      "gateway: model '\ufeffgpt-4o-mini' is not allowed for tier 'pro'. Allowed: gpt-4o-mini, gpt-5.6-luna, gpt-6-luna",
   },
 ];
 
@@ -332,7 +346,7 @@ describe("model allowlist per plan", () => {
   it("streaming: an allowed model streams, a refused one gets the JSON refusal and no event stream", async () => {
     const allowed = await runScene({
       plan: "pro",
-      body: { model: "gpt-5-mini", messages: MESSAGES, stream: true },
+      body: { model: "gpt-6-luna", messages: MESSAGES, stream: true },
     });
     expect(
       allowed.status,
@@ -365,7 +379,7 @@ describe("model allowlist per plan", () => {
     ).toEqual({
       error: {
         message:
-          "gateway: model 'gpt-4.1' is not allowed for tier 'pro'. Allowed: gpt-4o-mini, gpt-5-mini, gpt-5.6-luna, gpt-6-luna",
+          "gateway: model 'gpt-4.1' is not allowed for tier 'pro'. Allowed: gpt-4o-mini, gpt-5.6-luna, gpt-6-luna",
         type: "permission_error",
         code: "model_not_allowed",
       },
@@ -460,7 +474,7 @@ describe("model allowlist per plan", () => {
         .message,
       "control: a model of exactly 256 characters is repeated whole in the refusal",
     ).toBe(
-      `gateway: model '${atLimit}' is not allowed for tier 'pro'. Allowed: gpt-4o-mini, gpt-5-mini, gpt-5.6-luna, gpt-6-luna`,
+      `gateway: model '${atLimit}' is not allowed for tier 'pro'. Allowed: gpt-4o-mini, gpt-5.6-luna, gpt-6-luna`,
     );
 
     // The largest refusal there can be: every character needs escaping, on

@@ -88,11 +88,10 @@ const MAX_MODEL_NAME_LENGTH = 256;
 // the client.
 const AVAILABLE_MODELS: Record<PlanTier, readonly string[]> = {
   free: ["gpt-4o-mini"],
-  pro: ["gpt-4o-mini", "gpt-5-mini", "gpt-5.6-luna", "gpt-6-luna"],
+  pro: ["gpt-4o-mini", "gpt-5.6-luna", "gpt-6-luna"],
   enterprise: [
     "gpt-4o-mini",
     "gpt-4.1",
-    "gpt-5-mini",
     "gpt-5.1",
     "gpt-5.2",
     "gpt-5.6-luna",
