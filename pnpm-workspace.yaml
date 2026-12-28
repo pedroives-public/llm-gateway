@@ -6,6 +6,13 @@ overrides:
   # 7.3.8, the oldest fixed release, rather than the newest. Remove this entry
   # at the next Vitest upgrade, once it resolves a fixed vite on its own.
   "vite@<7.3.8": 7.3.8
+  # drizzle-kit still depends on @esbuild-kit/esm-loader, which is no longer
+  # maintained and brings esbuild 0.18.20. esbuild <= 0.24.2 lets any website
+  # send requests to its development server and read the response
+  # (GHSA-67mh-4wv8-2f99, dev toolchain only). Pinned to 0.25.12, the version
+  # drizzle-kit itself already resolves. Remove this entry once drizzle-kit
+  # drops @esbuild-kit.
+  "@esbuild-kit/core-utils>esbuild": 0.25.12
 
 allowBuilds:
   cpu-features: true
