@@ -4,7 +4,11 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import type { AdmissionGate } from "../../src/reliability/admission-gate.js";
 import { buildApp } from "../../src/app.js";
-import { fakeAuthDb, bearer } from "../helpers/fake-auth-db.js";
+import {
+  bearer,
+  fakeAuthDb,
+  fakeAuthDbInOrder,
+} from "../helpers/fake-auth-db.js";
 import { deferredAuthDb } from "../helpers/deferred-auth-db.js";
 import { createAdmissionGate } from "../../src/reliability/admission-gate.js";
 
@@ -272,9 +276,11 @@ describe("admission wiring — protected scope", () => {
   });
 
   it("production default capacity is 8 — behavioral pin", async () => {
-    const tenantId = randomUUID();
-    const apiKey = `lkey_${randomBytes(32).toString("base64url")}`;
-    const fakeDb = fakeAuthDb(tenantId);
+    // Nine tenants, one request each: the total is what fills up here, never
+    // the share of a single tenant.
+    const fakeDb = fakeAuthDbInOrder(
+      Array.from({ length: 9 }, () => randomUUID()),
+    );
 
     let open!: () => void;
     const parked = new Promise<void>((resolve) => {
@@ -308,7 +314,7 @@ describe("admission wiring — protected scope", () => {
         const request = app.inject({
           method: "GET",
           url: "/probe",
-          headers: { authorization: `Bearer ${apiKey}` },
+          headers: { authorization: bearer() },
         });
         requests.push(request);
 
@@ -335,7 +341,7 @@ describe("admission wiring — protected scope", () => {
         app.inject({
           method: "GET",
           url: "/probe",
-          headers: { authorization: `Bearer ${apiKey}` },
+          headers: { authorization: bearer() },
         }),
         extraEnteredHandler.then((): never => {
           throw new Error(

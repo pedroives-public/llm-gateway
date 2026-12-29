@@ -11,6 +11,27 @@ export function fakeAuthDb(
   tenantId: string,
   planTier: PlanTier = "pro",
 ): DrizzleClient {
+  return authDbAnswering(() => tenantId, planTier);
+}
+
+// One tenant per lookup, in call order, whatever key is presented. For tests
+// that hold more requests at once than a single tenant is meant to hold.
+export function fakeAuthDbInOrder(tenantIds: readonly string[]): DrizzleClient {
+  let lookups = 0;
+  return authDbAnswering(() => {
+    const tenantId = tenantIds[lookups];
+    lookups += 1;
+    if (tenantId === undefined) {
+      throw new Error(`fakeAuthDbInOrder: unexpected auth lookup #${lookups}`);
+    }
+    return tenantId;
+  }, "pro");
+}
+
+function authDbAnswering(
+  nextTenantId: () => string,
+  planTier: PlanTier,
+): DrizzleClient {
   return {
     select() {
       return {
@@ -23,7 +44,7 @@ export function fakeAuthDb(
                     limit() {
                       return Promise.resolve([
                         {
-                          tenantId,
+                          tenantId: nextTenantId(),
                           planTier,
                           apiKeyStatus: "active",
                           tenantStatus: "active",

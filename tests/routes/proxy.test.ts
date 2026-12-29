@@ -17,7 +17,7 @@ import type { Outcome } from "../../src/upstream/outcome.js";
 import { resolveRejection, type Logger } from "../../src/upstream/rejection.js";
 import { makeLogCapture, type LogCapture } from "../log-capture.js";
 import { fetchFailed } from "../helpers/fetch-rejection.js";
-import { fakeAuthDb } from "../helpers/fake-auth-db.js";
+import { fakeAuthDb, fakeAuthDbInOrder } from "../helpers/fake-auth-db.js";
 import { stubBreaker } from "../helpers/breaker-stubs.js";
 
 const stubUpstreamBuffered = (): Promise<Outcome> =>
@@ -862,11 +862,11 @@ describe("proxy route — reliability integration (8.1 harness)", () => {
       log: Logger,
     ) => Promise<Outcome>,
     capture?: LogCapture,
+    db = fakeAuthDb(randomUUID()),
   ) {
-    const tenantId = randomUUID();
     const app = await buildApp({
       logger: capture?.logger ?? false,
-      db: fakeAuthDb(tenantId),
+      db,
       registerProtected: async (scope) => {
         await scope.register(proxyRoute, { breaker, upstreamBuffered });
       },
@@ -1122,7 +1122,15 @@ describe("proxy route — reliability integration (8.1 harness)", () => {
         );
       });
     };
-    const { app, apiKey } = await buildWith(breaker, upstream);
+    // Two tenants with three requests each: the breaker is shared by all
+    // tenants, so whose request expires does not matter here.
+    const [a, b] = [randomUUID(), randomUUID()];
+    const { app, apiKey } = await buildWith(
+      breaker,
+      upstream,
+      undefined,
+      fakeAuthDbInOrder([a, a, a, b, b, b, a]),
+    );
     const send = () =>
       app.inject({
         method: "POST",
