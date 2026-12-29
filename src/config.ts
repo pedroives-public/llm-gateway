@@ -25,6 +25,13 @@ export const HTTP_SERVER_OPTIONS = {
 // The Fly edge hard_limit (10) is the blind backstop sitting above this gate.
 export const ADMISSION_CAPACITY_POST_AUTH = 8;
 
+// Requests one tenant may have in flight after authentication, whatever
+// number of keys it has: 2 (the highest peak measured for a tenant in normal
+// use) + 1 of slack = 3. A coding client whose session starts three agents in
+// parallel reaches 3 (measured 2026-12-28).
+// Inputs pinned by tests/reliability/admission-derivation-pin.test.ts.
+export const TENANT_CONCURRENCY_LIMIT = 3;
+
 // Pre-auth admission capacity: min of socket-buffer headroom (floor(23.4 MiB
 // left of the 120.2 after the fixed part and the 8 post-auth slots / 1.445
 // MiB tcp_rmem max) = 16) and the auth-phase drain chain (10 DB connections

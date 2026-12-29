@@ -6,6 +6,7 @@ import {
 import {
   ADMISSION_CAPACITY_POST_AUTH,
   ADMISSION_CAPACITY_PRE_AUTH,
+  TENANT_CONCURRENCY_LIMIT,
 } from "../../src/config.js";
 import { BODY_LIMIT_BYTES } from "../../src/routes/proxy.js";
 
@@ -91,5 +92,22 @@ describe("post-auth capacity derivation pin", () => {
       ADMISSION_CAPACITY_POST_AUTH,
       "the post-auth capacity is not floor((MemAvailable x safety factor - fixed part) / per-request cost): re-derive it from the inputs of this pin",
     ).toBe(K_post_derivedCapacity);
+  });
+});
+
+// Inputs of the per-tenant limit.
+// Highest number of simultaneous requests of one tenant in normal use, read
+// in the production logs on 2026-11-30, 2026-12-17 and 2026-12-29. Load tests
+// run by the operator are left out.
+const MEASURED_TENANT_PEAK = 2;
+// Room for one request more than that peak.
+const TENANT_SLACK = 1;
+
+describe("per-tenant limit derivation pin", () => {
+  it("the limit equals the measured peak plus the slack", () => {
+    expect(
+      TENANT_CONCURRENCY_LIMIT,
+      "the per-tenant limit is not the measured peak of one tenant + the slack: re-derive it from the inputs of this pin",
+    ).toBe(MEASURED_TENANT_PEAK + TENANT_SLACK);
   });
 });
